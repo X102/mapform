@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bản đồ Giám sát Tương tác</title>
+
+    <!-- Tailwind CSS để tạo giao diện hiện đại -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- LeafletJS - Thư viện bản đồ -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <!-- Font Awesome cho biểu tượng -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <style>
+        /* Tùy chỉnh thanh cuộn */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #888; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #555; }
+        #map { height: 100vh; }
+        /* Tùy chỉnh popup của Leaflet */
+        .leaflet-popup-content-wrapper { border-radius: 8px; }
+        .custom-popup .leaflet-popup-content { margin: 15px; }
+        .custom-popup h3 { margin: 0 0 10px; font-size: 1.2rem; color: #333; }
+        .custom-popup p { margin: 0; color: #666; }
+        .custom-popup small { color: #999; font-style: italic; }
+    </style>
+</head>
+<body class="overflow-hidden">
+    <div class="flex flex-col md:flex-row h-screen font-sans">
+        <!-- Bảng điều khiển bên trái -->
+        <div class="w-full md:w-96 bg-gray-100 p-4 overflow-y-auto flex-shrink-0" style="height: 100vh;">
+            <div class="flex items-center mb-4">
+                <i class="fas fa-map-marked-alt text-3xl text-blue-600 mr-3"></i>
+                <h1 class="text-2xl font-bold text-gray-800">Bảng điều khiển</h1>
+            </div>
+
+            <!-- Dữ liệu thời tiết -->
+            <div class="bg-white p-4 rounded-lg shadow-md mb-4">
+                <h2 class="text-lg font-semibold mb-2 text-gray-700 flex items-center"><i class="fas fa-cloud-sun-rain mr-2 text-yellow-500"></i>Thời tiết</h2>
+                <div id="weather-info" class="text-gray-600">
+                    <p>Đang tải dữ liệu thời tiết...</p>
+                    <p class="text-xs italic mt-2">Dữ liệu cập nhật khi bạn di chuyển bản đồ.</p>
+                </div>
+            </div>
+
+            <!-- Chọn lớp dữ liệu vệ tinh -->
+            <div class="bg-white p-4 rounded-lg shadow-md mb-4">
+                <h2 class="text-lg font-semibold mb-2 text-gray-700 flex items-center"><i class="fas fa-satellite-dish mr-2 text-indigo-500"></i>Lớp dữ liệu vệ tinh</h2>
+                <div class="flex flex-col space-y-2">
+                    <label class="flex items-center"><input type="radio" name="satellite-layer" value="none" class="mr-2" checked> Không hiển thị</label>
+                    <label class="flex items-center"><input type="radio" name="satellite-layer" value="sentinel1" class="mr-2"> Sentinel-1 (Radar)</label>
+                    <label class="flex items-center"><input type="radio" name="satellite-layer" value="sentinel2" class="mr-2"> Sentinel-2 (True Color)</label>
+                    <label class="flex items-center"><input type="radio" name="satellite-layer" value="landsat89" class="mr-2"> Landsat 8/9</label>
+                </div>
+                <div class="mt-3">
+                    <label for="date-picker" class="block font-medium text-sm text-gray-600 mb-1">Chọn ngày:</label>
+                    <input type="date" id="date-picker" class="w-full p-2 border rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                </div>
+            </div>
+
+            <!-- Form thêm điểm mới -->
+            <div id="add-point-form-container" class="bg-white p-4 rounded-lg shadow-md hidden">
+                <h2 class="text-lg font-semibold mb-2 text-gray-700 flex items-center"><i class="fas fa-map-pin mr-2 text-red-500"></i>Thêm điểm ghi chú mới</h2>
+                <p class="text-sm text-gray-500 mb-3">Click vào bản đồ để chọn vị trí, sau đó điền thông tin bên dưới.</p>
+                <form id="location-form">
+                    <input type="hidden" id="latitude">
+                    <input type="hidden" id="longitude">
+                    <div class="mb-3">
+                        <label for="title" class="block font-medium text-sm text-gray-600 mb-1">Tiêu đề:</label>
+                        <input type="text" id="title" class="w-full p-2 border rounded-md" placeholder="VD: Vùng sạt lở mới" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="description" class="block font-medium text-sm text-gray-600 mb-1">Mô tả:</label>
+                        <textarea id="description" rows="3" class="w-full p-2 border rounded-md" placeholder="Mô tả chi tiết về địa điểm này..." required></textarea>
+                    </div>
+                    <div class="flex space-x-2">
+                         <button type="submit" class="w-full bg-blue-600 text-white py-2 rounded-md hover:bg-blue-700 transition duration-300 flex items-center justify-center">
+                            <i class="fas fa-save mr-2"></i> Lưu điểm
+                        </button>
+                        <button type="button" id="cancel-form-btn" class="w-full bg-gray-500 text-white py-2 rounded-md hover:bg-gray-600 transition duration-300">Hủy</button>
+                    </div>
+                </form>
+            </div>
+            
+             <!-- Nút để mở form -->
+            <button id="show-form-btn" class="w-full bg-green-600 text-white py-2 rounded-md hover:bg-green-700 transition duration-300 shadow-lg mt-4 flex items-center justify-center">
+                <i class="fas fa-plus-circle mr-2"></i> Bắt đầu thêm ghi chú
+            </button>
+        </div>
+
+        <!-- Bản đồ -->
+        <div id="map" class="flex-grow"></div>
+    </div>
+    
+    <!-- Modal thông báo -->
+    <div id="toast-notification" class="fixed bottom-5 right-5 bg-green-500 text-white py-2 px-4 rounded-lg shadow-xl transition-transform transform translate-x-full duration-500">
+        <p id="toast-message"></p>
+    </div>
+
+
+    <script type="module">
+        // --- CẤU HÌNH FIREBASE VÀ API ---
+        // Vui lòng thay thế bằng cấu hình Firebase của bạn
+        // Bạn có thể lấy thông tin này từ project settings trên Firebase Console
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+
+        // Vui lòng thay thế 'YOUR_OPENWEATHERMAP_API_KEY' bằng API key của bạn
+        // Bạn có thể lấy key miễn phí từ: https://openweathermap.org/
+        const openWeatherApiKey = '9e55a72f10b7043a50e9d990b7972d31'; 
+
+        // Sentinel Hub WMS service - Cần instance ID của bạn
+        // Để sử dụng, bạn cần đăng ký tài khoản miễn phí trên Sentinel Hub và tạo một configuration instance.
+        // Thay 'YOUR_SENTINEL_INSTANCE_ID' bằng ID của bạn.
+        const sentinelInstanceId = 'b6d1869e-9d0a-4ffd-a218-afaf8670e01c';
+        const sentinelWmsUrl = `https://services.sentinel-hub.com/ogc/wms/${sentinelInstanceId}`;
+
+        // --- KHỞI TẠO FIREBASE --- (Sử dụng các biến toàn cục nếu có)
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, addDoc, onSnapshot, serverTimestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+        let app, db, auth, userId;
+        try {
+            app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+            setLogLevel('debug'); // Bật log để dễ dàng gỡ lỗi
+        } catch(e) {
+            console.error("Lỗi khởi tạo Firebase. Vui lòng kiểm tra lại cấu hình `firebaseConfig`.", e);
+            showToast("Lỗi kết nối CSDL. Vui lòng tải lại trang.", true);
+        }
+        
+        // Xác thực người dùng (ẩn danh)
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                userId = user.uid;
+                console.log("Đã xác thực người dùng:", userId);
+                // Sau khi xác thực thành công, tải các điểm đã lưu
+                loadSavedLocations();
+            } else {
+                 if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth).catch(error => {
+                        console.error("Lỗi đăng nhập ẩn danh:", error);
+                    });
+                }
+            }
+        });
+
+        // --- KHỞI TẠO BẢN ĐỒ LEAFLET ---
+        // Tọa độ trung tâm (Việt Nam)
+        const map = L.map('map').setView([16.047079, 108.206230], 6);
+
+        // Lớp bản đồ nền
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '© <a href="http://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        }).addTo(map);
+
+        // --- BIẾN VÀ ĐỐI TƯỢNG DOM ---
+        const addPointFormContainer = document.getElementById('add-point-form-container');
+        const locationForm = document.getElementById('location-form');
+        const showFormBtn = document.getElementById('show-form-btn');
+        const cancelFormBtn = document.getElementById('cancel-form-btn');
+        const latitudeInput = document.getElementById('latitude');
+        const longitudeInput = document.getElementById('longitude');
+        const datePicker = document.getElementById('date-picker');
+        
+        let tempMarker = null; // Marker tạm thời khi người dùng chọn vị trí
+        let isAddingMode = false; // Trạng thái đang trong chế độ thêm điểm
+        let activeSatelliteLayer = null; // Lớp vệ tinh đang hoạt động
+
+        // --- HÀM TIỆN ÍCH ---
+        function showToast(message, isError = false) {
+            const toast = document.getElementById('toast-notification');
+            const toastMessage = document.getElementById('toast-message');
+            toastMessage.textContent = message;
+            toast.className = `fixed bottom-5 right-5 text-white py-2 px-4 rounded-lg shadow-xl transition-transform transform duration-500 ${isError ? 'bg-red-500' : 'bg-green-500'}`;
+            toast.classList.remove('translate-x-full');
+            setTimeout(() => {
+                toast.classList.add('translate-x-full');
+            }, 3000);
+        }
+
+        // --- XỬ LÝ DỮ LIỆU ĐIỂM GHI CHÚ (FIREBASE) ---
+        const locationsCollection = collection(db, `/artifacts/${typeof __app_id !== 'undefined' ? __app_id : 'default-app-id'}/public/data/locations`);
+        let locationMarkers = L.layerGroup().addTo(map);
+
+        // Tải các điểm đã lưu từ Firestore và hiển thị lên bản đồ
+        function loadSavedLocations() {
+            onSnapshot(locationsCollection, (snapshot) => {
+                locationMarkers.clearLayers(); // Xóa các marker cũ
+                snapshot.forEach((doc) => {
+                    const data = doc.data();
+                    if (data.coords && data.coords.lat && data.coords.lng) {
+                        const marker = L.marker([data.coords.lat, data.coords.lng]);
+                        
+                        const popupContent = `
+                            <div class="custom-popup">
+                                <h3>${data.title || 'Không có tiêu đề'}</h3>
+                                <p>${data.description || 'Không có mô tả.'}</p>
+                                <small>Người tạo: ${data.userId ? data.userId.substring(0, 8) : 'Không rõ'}...</small><br>
+                                <small>Thời gian: ${data.createdAt ? new Date(data.createdAt.seconds * 1000).toLocaleString('vi-VN') : 'Không rõ'}</small>
+                            </div>
+                        `;
+                        
+                        marker.bindPopup(popupContent);
+                        locationMarkers.addLayer(marker);
+                    }
+                });
+                console.log("Đã tải " + snapshot.size + " điểm từ Firestore.");
+            }, (error) => {
+                console.error("Lỗi khi tải dữ liệu từ Firestore: ", error);
+                showToast("Không thể tải dữ liệu điểm. Vui lòng kiểm tra kết nối.", true);
+            });
+        }
+        
+        // Xử lý sự kiện submit form để lưu điểm mới
+        locationForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const lat = parseFloat(latitudeInput.value);
+            const lng = parseFloat(longitudeInput.value);
+            const title = document.getElementById('title').value;
+            const description = document.getElementById('description').value;
+
+            if (!lat || !lng || !title || !description) {
+                showToast("Vui lòng điền đầy đủ thông tin.", true);
+                return;
+            }
+            if(!userId) {
+                showToast("Chưa xác thực người dùng. Vui lòng đợi.", true);
+                return;
+            }
+
+            try {
+                await addDoc(locationsCollection, {
+                    title,
+                    description,
+                    coords: { lat, lng },
+                    createdAt: serverTimestamp(),
+                    userId: userId 
+                });
+                showToast("Đã lưu điểm thành công!");
+                resetForm();
+            } catch (error) {
+                console.error("Lỗi khi lưu vào Firestore: ", error);
+                showToast("Lưu điểm thất bại. Vui lòng thử lại.", true);
+            }
+        });
+
+        // --- XỬ LÝ TƯƠNG TÁC GIAO DIỆN VÀ BẢN ĐỒ ---
+
+        // Bật/tắt chế độ thêm điểm
+        function toggleAddingMode(enable) {
+            isAddingMode = enable;
+            if (enable) {
+                map.getContainer().style.cursor = 'crosshair';
+                addPointFormContainer.classList.remove('hidden');
+                showFormBtn.classList.add('hidden');
+            } else {
+                map.getContainer().style.cursor = '';
+                addPointFormContainer.classList.add('hidden');
+                showFormBtn.classList.remove('hidden');
+                if (tempMarker) {
+                    map.removeLayer(tempMarker);
+                    tempMarker = null;
+                }
+            }
+        }
+        
+        showFormBtn.addEventListener('click', () => toggleAddingMode(true));
+        cancelFormBtn.addEventListener('click', () => resetForm());
+
+        function resetForm() {
+            locationForm.reset();
+            latitudeInput.value = '';
+            longitudeInput.value = '';
+            toggleAddingMode(false);
+        }
+
+        // Sự kiện click trên bản đồ để thêm điểm
+        map.on('click', (e) => {
+            if (!isAddingMode) return;
+
+            const { lat, lng } = e.latlng;
+            latitudeInput.value = lat;
+            longitudeInput.value = lng;
+
+            if (tempMarker) {
+                map.removeLayer(tempMarker);
+            }
+            tempMarker = L.marker([lat, lng], {
+                icon: L.icon({
+                    iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
+                    iconSize: [25, 41],
+                    iconAnchor: [12, 41],
+                    popupAnchor: [1, -34],
+                    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+                    shadowSize: [41, 41]
+                })
+            }).addTo(map);
+            tempMarker.bindPopup("Vị trí bạn đã chọn. Hãy điền form bên trái.").openPopup();
+        });
+
+
+        // --- XỬ LÝ LỚP DỮ LIỆU VỆ TINH ---
+        function updateSatelliteLayer() {
+            const selectedLayer = document.querySelector('input[name="satellite-layer"]:checked').value;
+            const selectedDate = datePicker.value;
+
+            if (activeSatelliteLayer) {
+                map.removeLayer(activeSatelliteLayer);
+                activeSatelliteLayer = null;
+            }
+
+            if (selectedLayer === 'none') return;
+            
+            if (!selectedDate) {
+                showToast("Vui lòng chọn ngày để xem ảnh vệ tinh.", true);
+                return;
+            }
+            
+            if (sentinelInstanceId === 'YOUR_SENTINEL_INSTANCE_ID') {
+                 showToast("Cần cấu hình Sentinel Hub Instance ID để xem ảnh vệ tinh.", true);
+                 return;
+            }
+
+            const timeRange = `${selectedDate}/${selectedDate}`;
+            let layerName;
+
+            switch (selectedLayer) {
+                case 'sentinel1':
+                    layerName = 'S1_GRD'; 
+                    break;
+                case 'sentinel2':
+                    layerName = 'TRUE_COLOR';
+                    break;
+                case 'landsat89':
+                    layerName = 'L8_L2C'; 
+                    break;
+            }
+
+            activeSatelliteLayer = L.tileLayer.wms(sentinelWmsUrl, {
+                layers: layerName,
+                format: 'image/png',
+                transparent: true,
+                maxcc: 20, // Cloud cover percentage
+                time: timeRange
+            }).addTo(map);
+        }
+
+        document.querySelectorAll('input[name="satellite-layer"]').forEach(radio => {
+            radio.addEventListener('change', updateSatelliteLayer);
+        });
+        datePicker.addEventListener('change', updateSatelliteLayer);
+        // Đặt ngày mặc định là hôm nay
+        datePicker.valueAsDate = new Date();
+
+
+        // --- XỬ LÝ DỮ LIỆU THỜI TIẾT ---
+        async function fetchWeather() {
+            if (openWeatherApiKey === 'YOUR_OPENWEATHERMAP_API_KEY') {
+                document.getElementById('weather-info').innerHTML = '<p class="text-red-500">Cần cấu hình API key của OpenWeatherMap.</p>';
+                return;
+            }
+            const center = map.getCenter();
+            const { lat, lng } = center;
+            const url = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lng}&appid=${openWeatherApiKey}&units=metric&lang=vi`;
+
+            try {
+                const response = await fetch(url);
+                const data = await response.json();
+                if (data.cod !== 200) {
+                    throw new Error(data.message);
+                }
+                const weatherInfo = `
+                    <div class="flex items-center">
+                        <img src="http://openweathermap.org/img/wn/${data.weather[0].icon}.png" alt="weather icon" class="w-12 h-12">
+                        <div>
+                            <p class="font-bold text-xl">${data.main.temp}°C tại ${data.name}</p>
+                            <p class="capitalize">${data.weather[0].description}</p>
+                        </div>
+                    </div>
+                `;
+                document.getElementById('weather-info').innerHTML = weatherInfo;
+            } catch (error) {
+                console.error("Lỗi khi lấy dữ liệu thời tiết:", error);
+                document.getElementById('weather-info').innerHTML = '<p class="text-red-500">Không thể tải dữ liệu thời tiết.</p>';
+            }
+        }
+
+        // Cập nhật thời tiết khi di chuyển bản đồ (với độ trễ)
+        let weatherTimeout;
+        map.on('moveend', () => {
+            clearTimeout(weatherTimeout);
+            weatherTimeout = setTimeout(fetchWeather, 500);
+        });
+
+        // Tải dữ liệu lần đầu
+        fetchWeather();
+
+    </script>
+</body>
+</html>
